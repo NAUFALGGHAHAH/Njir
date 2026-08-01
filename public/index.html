@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8" />
+<title>Mini Panel</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<style>
+  :root {
+    --bg: #0f1115;
+    --card: #171a21;
+    --border: #262b36;
+    --text: #e6e8eb;
+    --muted: #8b93a3;
+    --green: #3ecf8e;
+    --red: #ef5a5a;
+    --accent: #5b8def;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    padding: 24px 16px 60px;
+  }
+  h1 {
+    font-size: 20px;
+    margin: 0 0 4px;
+  }
+  .subtitle {
+    color: var(--muted);
+    font-size: 13px;
+    margin-bottom: 24px;
+  }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 16px;
+    margin-bottom: 14px;
+  }
+  .app-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+  }
+  .app-name {
+    font-weight: 600;
+    font-size: 15px;
+  }
+  .app-command {
+    color: var(--muted);
+    font-size: 12px;
+    font-family: monospace;
+    margin-top: 2px;
+    word-break: break-all;
+  }
+  .status {
+    font-size: 12px;
+    padding: 3px 10px;
+    border-radius: 20px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .status.running { background: rgba(62,207,142,0.15); color: var(--green); }
+  .status.stopped { background: rgba(139,147,163,0.15); color: var(--muted); }
+  .actions { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+  button {
+    border: none;
+    padding: 8px 14px;
+    border-radius: 8px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .btn-start { background: var(--green); color: #06281a; }
+  .btn-stop { background: var(--red); color: #2a0808; }
+  .btn-logs { background: var(--border); color: var(--text); }
+  .btn-delete { background: transparent; color: var(--red); border: 1px solid var(--red); }
+  .btn-add { background: var(--accent); color: #fff; }
+  button:disabled { opacity: 0.4; cursor: not-allowed; }
+
+  .logs-box {
+    background: #0a0c10;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px;
+    margin-top: 10px;
+    font-family: monospace;
+    font-size: 12px;
+    max-height: 220px;
+    overflow-y: auto;
+    white-space: pre-wrap;
+    color: #9fe3b4;
+    display: none;
+  }
+  .logs-box.show { display: block; }
+
+  .form-card {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  input {
+    background: #0a0c10;
+    border: 1px solid var(--border);
+    color: var(--text);
+    padding: 10px;
+    border-radius: 8px;
+    font-size: 13px;
+  }
+  input::placeholder { color: var(--muted); }
+  .empty {
+    text-align: center;
+    color: var(--muted);
+    font-size: 13px;
+    padding: 30px 0;
+  }
+</style>
+</head>
+<body>
+
+<h1>🧩 Mini Panel</h1>
+<div class="subtitle">Kelola bot / server kamu — start, stop, lihat log.</div>
+
+<div class="card form-card">
+  <input id="inputName" placeholder="Nama app (contoh: Bot Discord)" />
+  <input id="inputCommand" placeholder="Command (contoh: node bot.js)" />
+  <input id="inputCwd" placeholder="Folder kerja, kosongkan jika sama (opsional)" />
+  <button class="btn-add" onclick="addApp()">+ Tambah App</button>
+</div>
+
+<div id="appList"></div>
+
+<script>
+const appList = document.getElementById("appList");
+let openLogsId = null;
+let logsInterval = null;
+
+async function fetchApps() {
+  const res = await fetch("/api/apps");
+  const apps = await res.json();
+  renderApps(apps);
+}
+
+function renderApps(apps) {
+  if (apps.length === 0) {
+    appList.innerHTML = '<div class="empty">Belum ada app. Tambahkan di atas ⬆️</div>';
+    return;
+  }
+  appList.innerHTML = apps.map(a => `
+    <div class="card">
+      <div class="app-header">
+        <div>
+          <div class="app-name">${escapeHtml(a.name)}</div>
+          <div class="app-command">${escapeHtml(a.command)}</div>
+        </div>
+        <div class="status ${a.status}">${a.status === "running" ? "● Running" : "○ Stopped"}</div>
+      </div>
+      <div class="actions">
+        <button class="btn-start" ${a.status === "running" ? "disabled" : ""} onclick="startApp('${a.id}')">▶ Start</button>
+        <button class="btn-stop" ${a.status === "stopped" ? "disabled" : ""} onclick="stopApp('${a.id}')">■ Stop</button>
+        <button class="btn-logs" onclick="toggleLogs('${a.id}')">📜 Logs</button>
+        <button class="btn-delete" ${a.status === "running" ? "disabled" : ""} onclick="deleteApp('${a.id}')">🗑</button>
+      </div>
+      <div class="logs-box ${openLogsId === a.id ? "show" : ""}" id="logs-${a.id}"></div>
+    </div>
+  `).join("");
+
+  if (openLogsId) {
+    refreshLogs(openLogsId);
+  }
+}
+
+function escapeHtml(str) {
+  const div = document.createElement("div");
+  div.textContent = str;
+  return div.innerHTML;
+}
+
+async function addApp() {
+  const name = document.getElementById("inputName").value.trim();
+  const command = document.getElementById("inputCommand").value.trim();
+  const cwd = document.getElementById("inputCwd").value.trim();
+  if (!name || !command) {
+    alert("Nama dan command wajib diisi");
+    return;
+  }
+  await fetch("/api/apps", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name, command, cwd })
+  });
+  document.getElementById("inputName").value = "";
+  document.getElementById("inputCommand").value = "";
+  document.getElementById("inputCwd").value = "";
+  fetchApps();
+}
+
+async function startApp(id) {
+  const res = await fetch(`/api/apps/${id}/start`, { method: "POST" });
+  const data = await res.json();
+  if (!res.ok) alert(data.error);
+  fetchApps();
+}
+
+async function stopApp(id) {
+  const res = await fetch(`/api/apps/${id}/stop`, { method: "POST" });
+  const data = await res.json();
+  if (!res.ok) alert(data.error);
+  fetchApps();
+}
+
+async function deleteApp(id) {
+  if (!confirm("Hapus app ini?")) return;
+  const res = await fetch(`/api/apps/${id}`, { method: "DELETE" });
+  const data = await res.json();
+  if (!res.ok) alert(data.error);
+  fetchApps();
+}
+
+function toggleLogs(id) {
+  if (openLogsId === id) {
+    openLogsId = null;
+    clearInterval(logsInterval);
+  } else {
+    openLogsId = id;
+    refreshLogs(id);
+    clearInterval(logsInterval);
+    logsInterval = setInterval(() => refreshLogs(id), 1500);
+  }
+  fetchApps();
+}
+
+async function refreshLogs(id) {
+  const box = document.getElementById(`logs-${id}`);
+  if (!box) return;
+  const res = await fetch(`/api/apps/${id}/logs`);
+  const data = await res.json();
+  box.textContent = data.logs.length ? data.logs.join("") : "(belum ada output)";
+  box.scrollTop = box.scrollHeight;
+}
+
+fetchApps();
+setInterval(fetchApps, 4000);
+</script>
+
+</body>
+</html>
